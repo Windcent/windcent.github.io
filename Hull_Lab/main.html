@@ -136,18 +136,37 @@
       <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#fb923c]"></span><strong class="text-[#fdba74]">F</strong> Total</span>
     </div>
 
-    <!-- Live Drag vs Speed Graph (Top-Right) -->
-    <div class="pointer-events-none absolute top-4 right-4 w-60 sm:w-64 bg-black/75 backdrop-blur-sm border border-amber-500/20 rounded-xl px-3 py-2 flex flex-col gap-1.5 select-none">
-      <div class="flex items-center justify-between text-[10px] font-mono">
-        <span class="text-amber-200 font-semibold">Drag vs Speed</span>
-        <div class="flex items-center gap-2 text-[9px]">
+    <!-- Live Drag vs Speed / Weight Graph (Top-Right, Resizable from Bottom-Left) -->
+    <div id="dragPlotCard" class="pointer-events-auto absolute top-4 right-4 w-[340px] sm:w-[420px] lg:w-[470px] h-[250px] sm:h-[285px] bg-black/80 backdrop-blur-sm border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col gap-2 select-none shadow-[0_8px_32px_rgba(0,0,0,0.55)]">
+      <div class="flex items-center justify-between gap-2 text-[10px] font-mono flex-shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="dragPlotTitle" class="text-amber-200 font-semibold whitespace-nowrap">Drag vs Speed</span>
+          <div class="inline-flex items-center p-0.5 rounded-md bg-[#050506] border border-amber-500/25">
+            <button id="btnPlot2D" type="button" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-400 text-black transition cursor-pointer">2D</button>
+            <button id="btnPlot3D" type="button" class="px-1.5 py-0.5 rounded text-[9px] font-medium text-stone-400 hover:text-amber-200 transition cursor-pointer">3D</button>
+          </div>
+        </div>
+        <div id="dragLegend2D" class="flex items-center gap-2.5 text-[9px]">
           <span class="text-[#fde047]">Tot</span>
           <span class="text-[#fca5a5]">Wav</span>
           <span class="text-[#fdba74]">Ind</span>
           <span class="text-stone-300">Skn</span>
         </div>
+        <div id="dragLegend3D" class="hidden flex items-center gap-2.5 text-[9px] text-stone-400">
+          <span class="text-[#fde047]">— Slice</span>
+          <span>Drag to orbit</span>
+        </div>
       </div>
-      <canvas id="dragGraphCanvas" class="block w-full h-[112px]"></canvas>
+      <canvas id="dragGraphCanvas" class="block w-full flex-1 min-h-0"></canvas>
+      <div
+        id="dragPlotResizeHandle"
+        title="Drag to resize plot (double-click to reset)"
+        class="absolute bottom-0 left-0 w-5 h-5 flex items-end justify-start p-1 cursor-nesw-resize touch-none text-amber-400/50 hover:text-amber-300 transition"
+      >
+        <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <path d="M2 2 L10 10 M2 6 L6 10" />
+        </svg>
+      </div>
     </div>
   </main>
 
@@ -243,16 +262,16 @@
         <input
           id="weightSlider"
           type="range"
-          min="0.50"
-          max="1.50"
+          min="0.25"
+          max="2.50"
           step="0.01"
           value="1.00"
           aria-label="Hull Weight Multiplier"
           class="w-full"
         />
         <div class="flex justify-between text-[9px] font-mono text-stone-500">
-          <span>Light</span>
-          <span>Heavy</span>
+          <span>0.25× Light</span>
+          <span>Heavy 2.50×</span>
         </div>
       </div>
 
@@ -374,6 +393,11 @@
 
     const HULL = { ...HULL_PROFILES.skiff };
     HULL.weight = HULL.mass * G;
+
+    const WEIGHT_MIN = 0.25;
+    const WEIGHT_MAX = 2.50;
+    const WEIGHT_MID = 0.5 * (WEIGHT_MIN + WEIGHT_MAX);
+    const WEIGHT_AMP = 0.5 * (WEIGHT_MAX - WEIGHT_MIN);
 
     function applyHullWeight(scale) {
       const profile = HULL_PROFILES[HULL.type];
@@ -729,9 +753,9 @@
         const wz = zCG + dx * s + dz * c;
         const vzPanel = vz + omega * (dx * c - dz * s);
 
-        const water = waveField
-          ? waveField.sample(wx, speedMs)
-          : { ...sampleHumpWave(wx, speedMs), vel: 0 };
+        // Sample the analytical Kelvin hump wave identically in both live sim and
+        // steady-state drag curves so simulated and predicted drag match exactly.
+        const water = { ...sampleHumpWave(wx, speedMs), vel: 0 };
 
         const depth = water.eta - wz;
         const wetted = depth > 0;
@@ -854,11 +878,11 @@
         fDampTotal += fDamp;
         tauDampTotal += leverX * fDamp;
 
-        // --- (D) Two-Way Hull-to-Water Coupling ---
-        // Submerged hull presses down on the 1D wave grid, carving a transom wake trough
-        // and pushing a local bow pile-up right ahead of the stagnation point!
+        // --- (D) One-Way Hull-to-Water Visual Wake Coupling ---
+        // Submerged hull excites the 1D visual wave grid (wake trough + bow pile-up)
+        // without feeding self-generated numerical depression back into hull lift/drag.
         if (applyWaveCoupling && waveField) {
-          const downPush = (2.8 * d.depth + 0.55 * Math.max(0, -relVz)) * (0.4 + 0.55 * speedMs);
+          const downPush = (1.1 * d.depth + 0.35 * Math.max(0, -relVz)) * (0.35 + 0.45 * speedMs);
           waveField.addHullImpulse(d.wx, downPush);
         }
       }
@@ -974,9 +998,7 @@
       hullState.theta = Math.max(-0.61, Math.min(0.61, hullState.theta));
 
       const transomTop = localToWorld(0, HULL.transomHeight, hullState.zCG, hullState.theta, lcgFrac);
-      const localEta = wf
-        ? wf.sample(transomTop.x, speedMs).eta
-        : sampleHumpWave(transomTop.x, speedMs).eta;
+      const localEta = sampleHumpWave(transomTop.x, speedMs).eta;
       const minTopZ = Math.max(0, localEta) + MIN_TRANSOM_FREEBOARD;
 
       if (transomTop.z < minTopZ) {
@@ -1103,6 +1125,7 @@
       weightSweep: false,
       weightSweepPhase: 0,
       showVectors: true,
+      plotMode: '2d',
       speedTransition: null,
       hull: { zCG: 0.16, vz: 0, theta: 0.015, omega: 0 },
       restState: { zCG: 0.16, theta: 0.015 },
@@ -1857,7 +1880,14 @@
       toggleCGSweep: document.getElementById('toggleCGSweep'),
       toggleWeightSweep: document.getElementById('toggleWeightSweep'),
       forceLegend: document.getElementById('forceLegend'),
+      dragPlotCard: document.getElementById('dragPlotCard'),
+      dragPlotResizeHandle: document.getElementById('dragPlotResizeHandle'),
       dragGraphCanvas: document.getElementById('dragGraphCanvas'),
+      dragPlotTitle: document.getElementById('dragPlotTitle'),
+      btnPlot2D: document.getElementById('btnPlot2D'),
+      btnPlot3D: document.getElementById('btnPlot3D'),
+      dragLegend2D: document.getElementById('dragLegend2D'),
+      dragLegend3D: document.getElementById('dragLegend3D'),
       btnHullSkiff: document.getElementById('btnHullSkiff'),
       btnHullTrawler: document.getElementById('btnHullTrawler'),
       btnPause: document.getElementById('btnPause'),
@@ -2097,8 +2127,8 @@
         appState.lcgFrac = 0.40 + 0.10 * Math.sin(appState.cgSweepPhase);
       }
       if (appState.weightSweep) {
-        appState.weightSweepPhase += dt * 0.30; // Slow ~21s oscillation between 0.50 and 1.50
-        appState.weightScale = 1.00 + 0.50 * Math.sin(appState.weightSweepPhase);
+        appState.weightSweepPhase += dt * 0.26; // Smooth ~24s oscillation between WEIGHT_MIN and WEIGHT_MAX
+        appState.weightScale = WEIGHT_MID + WEIGHT_AMP * Math.sin(appState.weightSweepPhase);
         applyHullWeight(appState.weightScale);
       }
 
@@ -2131,104 +2161,212 @@
     }
 
     // =========================================================================
-    // 9B. DRAG VS SPEED GRAPH (STEADY-STATE CURVE + LIVE OPERATING POINT)
+    // 9B. DRAG VS SPEED (2D) & DRAG VS SPEED × WEIGHT (3D) PLOT ENGINE
     // =========================================================================
     const dragGraphCtx = el.dragGraphCanvas.getContext('2d');
     const dragGraphCache = {
       key: '',
       lastComputeMs: 0,
-      maxKn: 28,
+      maxKn: 35,
+      peakTotal: 5.0,
       points: [],
-      pad: { l: 26, r: 8, t: 8, b: 18 },
+      pad: { l: 18, r: 8, t: 18, b: 18 },
     };
+
+    const dragPlot3D = {
+      key: '',
+      lastComputeMs: 0,
+      maxKn: 35,
+      maxDrag: 5.0,
+      nSpeed: 24,
+      nWeight: 13,
+      speeds: [],
+      weights: [],
+      grid: [],
+      yaw: 0.58,
+      pitch: 0.44,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+    };
+
+    function niceDragCeiling(val, baseMin) {
+      const target = Math.max(baseMin, val * 1.1);
+      if (target <= 5) return 5;
+      if (target <= 10) return Math.ceil(target);
+      if (target <= 25) return Math.ceil(target / 2.5) * 2.5;
+      return Math.ceil(target / 5) * 5;
+    }
+
+    function solveSteadyPoint(speedMs, lcgFrac, initGuess, maxSteps = 160) {
+      const st = initGuess
+        ? { zCG: initGuess.zCG, vz: 0, theta: initGuess.theta, omega: 0 }
+        : { zCG: 0.16, vz: 0, theta: 0.02, omega: 0 };
+
+      const dt = 0.016;
+      for (let s = 0; s < maxSteps; s++) {
+        const res = evaluateHullForces(st, speedMs, lcgFrac, null, false);
+        const az = res.fTotalZ / HULL.mass;
+        const alpha = res.tauTotal / HULL.Iyy;
+        st.vz = (st.vz + az * dt) * 0.86;
+        st.omega = (st.omega + alpha * dt) * 0.86;
+        st.zCG += st.vz * dt;
+        st.theta += st.omega * dt;
+        enforceHullConstraints(st, speedMs, lcgFrac, null);
+        if (s > 12 && Math.abs(az) < 0.02 && Math.abs(alpha) < 0.008 && Math.abs(st.vz) < 2e-4 && Math.abs(st.omega) < 2e-4) {
+          break;
+        }
+      }
+      st.vz = 0;
+      st.omega = 0;
+      return st;
+    }
 
     function computeDragCurve() {
       const maxKn = HULL.maxSpeedKn;
-      const samples = 36;
+      const samples = 42;
       const points = [];
       let prevState = null;
+      let peakTotal = 0;
 
       for (let i = 0; i <= samples; i++) {
         const kn = (i / samples) * maxKn;
         const speedMs = kn * KNOTS_TO_MS;
-        const st = prevState
-          ? { zCG: prevState.zCG, vz: 0, theta: prevState.theta, omega: 0 }
-          : { zCG: 0.16, vz: 0, theta: 0.02, omega: 0 };
-
-        const steps = i === 0 ? 100 : 45;
-        const dt = 0.022;
-        for (let s = 0; s < steps; s++) {
-          const res = evaluateHullForces(st, speedMs, appState.lcgFrac, null, false);
-          st.vz = (st.vz + (res.fTotalZ / HULL.mass) * dt) * 0.84;
-          st.omega = (st.omega + (res.tauTotal / HULL.Iyy) * dt) * 0.84;
-          st.zCG += st.vz * dt;
-          st.theta += st.omega * dt;
-          enforceHullConstraints(st, speedMs, appState.lcgFrac, null);
-        }
+        const st = solveSteadyPoint(speedMs, appState.lcgFrac, prevState, i === 0 ? 180 : 140);
         prevState = st;
         const ev = evaluateHullForces(st, speedMs, appState.lcgFrac, null, false);
         const total = ev.totalDrag / 1000;
         const wave = ev.waveDrag / 1000;
         const induced = ev.inducedDrag / 1000;
         const skin = ev.skinDrag / 1000;
+        if (total > peakTotal) peakTotal = total;
         points.push({ kn, total, wave, induced, skin });
       }
 
       dragGraphCache.maxKn = maxKn;
+      dragGraphCache.peakTotal = peakTotal;
       dragGraphCache.points = points;
     }
 
-    function renderDragGraph(nowMs) {
-      const canvas = el.dragGraphCanvas;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) return;
+    function computeDragSurface3D() {
+      const maxKn = HULL.maxSpeedKn;
+      const nSpeed = dragPlot3D.nSpeed;
+      const nWeight = dragPlot3D.nWeight;
+      const speeds = [];
+      const weights = [];
+      const grid = [];
+      let peakTotal = 0;
 
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.round(rect.width * dpr);
-      const targetH = Math.round(rect.height * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      for (let si = 0; si < nSpeed; si++) {
+        speeds.push((si / (nSpeed - 1)) * maxKn);
+      }
+      for (let wi = 0; wi < nWeight; wi++) {
+        weights.push(WEIGHT_MIN + (wi / (nWeight - 1)) * (WEIGHT_MAX - WEIGHT_MIN));
       }
 
-      const key = `${HULL.type}|${Math.round(appState.lcgFrac * 100)}|${Math.round(appState.weightScale * 50)}`;
-      if (dragGraphCache.key !== key && (nowMs - dragGraphCache.lastComputeMs > 90 || dragGraphCache.points.length === 0)) {
+      const savedWeightScale = appState.weightScale;
+      try {
+        for (let wi = 0; wi < nWeight; wi++) {
+          const wScale = weights[wi];
+          applyHullWeight(wScale);
+          const row = [];
+          let prevState = null;
+
+          for (let si = 0; si < nSpeed; si++) {
+            const kn = speeds[si];
+            const speedMs = kn * KNOTS_TO_MS;
+            const st = solveSteadyPoint(speedMs, appState.lcgFrac, prevState, si === 0 ? 140 : 100);
+            prevState = st;
+            const ev = evaluateHullForces(st, speedMs, appState.lcgFrac, null, false);
+            const total = ev.totalDrag / 1000;
+            if (total > peakTotal) peakTotal = total;
+            row.push(total);
+          }
+          grid.push(row);
+        }
+      } finally {
+        applyHullWeight(savedWeightScale);
+      }
+
+      dragPlot3D.maxKn = maxKn;
+      dragPlot3D.maxDrag = niceDragCeiling(peakTotal, HULL.maxDragGraph);
+      dragPlot3D.speeds = speeds;
+      dragPlot3D.weights = weights;
+      dragPlot3D.grid = grid;
+    }
+
+    function sampleSurfaceDrag(kn, wScale) {
+      const { nSpeed, nWeight, maxKn, grid } = dragPlot3D;
+      if (grid.length === 0) return 0;
+      const uS = Math.max(0, Math.min(1, kn / Math.max(1e-6, maxKn))) * (nSpeed - 1);
+      const uW = Math.max(0, Math.min(1, (wScale - WEIGHT_MIN) / (WEIGHT_MAX - WEIGHT_MIN))) * (nWeight - 1);
+      const s0 = Math.min(nSpeed - 2, Math.floor(uS));
+      const w0 = Math.min(nWeight - 2, Math.floor(uW));
+      const fs = uS - s0;
+      const fw = uW - w0;
+      const v00 = grid[w0][s0];
+      const v10 = grid[w0][s0 + 1];
+      const v01 = grid[w0 + 1][s0];
+      const v11 = grid[w0 + 1][s0 + 1];
+      const v0 = v00 * (1 - fs) + v10 * fs;
+      const v1 = v01 * (1 - fs) + v11 * fs;
+      return v0 * (1 - fw) + v1 * fw;
+    }
+
+    function surfaceColor3D(t) {
+      const c = Math.max(0, Math.min(1, t));
+      const stops = [
+        [0.0, 28, 22, 14],
+        [0.32, 138, 92, 20],
+        [0.68, 234, 179, 8],
+        [1.0, 248, 113, 113],
+      ];
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [t0, r0, g0, b0] = stops[i];
+        const [t1, r1, g1, b1] = stops[i + 1];
+        if (c <= t1 || i === stops.length - 2) {
+          const f = (c - t0) / Math.max(1e-6, t1 - t0);
+          const r = Math.round(r0 + (r1 - r0) * f);
+          const g = Math.round(g0 + (g1 - g0) * f);
+          const b = Math.round(b0 + (b1 - b0) * f);
+          return `rgba(${r}, ${g}, ${b}, 0.88)`;
+        }
+      }
+      return 'rgba(234, 179, 8, 0.88)';
+    }
+
+    function renderDragGraph2D(ctx, w, h, nowMs) {
+      const key = `${HULL.type}|${Math.round(appState.lcgFrac * 200)}|${Math.round(appState.weightScale * 100)}`;
+      if (dragGraphCache.key !== key && (nowMs - dragGraphCache.lastComputeMs > 75 || dragGraphCache.points.length === 0)) {
         dragGraphCache.key = key;
         dragGraphCache.lastComputeMs = nowMs;
         computeDragCurve();
       }
 
-      const ctx = dragGraphCtx;
-      const w = rect.width;
-      const h = rect.height;
       const { l, r, t, b } = dragGraphCache.pad;
       const pw = w - l - r;
       const ph = h - t - b;
       const maxKn = dragGraphCache.maxKn;
-      const maxY = HULL.maxDragGraph;
+      const maxY = niceDragCeiling(dragGraphCache.peakTotal, HULL.maxDragGraph);
 
       const xOf = (kn) => l + (kn / maxKn) * pw;
       const yOf = (val) => t + ph - (Math.min(maxY, Math.max(0, val)) / maxY) * ph;
 
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      // Subtle horizontal grid lines
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      // Subtle horizontal grid lines (4 intervals)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
       ctx.lineWidth = 1;
-      for (let i = 0; i <= 2; i++) {
-        const gy = t + (ph * i) / 2;
+      for (let i = 0; i <= 4; i++) {
+        const gy = t + (ph * i) / 4;
         ctx.beginPath();
         ctx.moveTo(l, gy);
         ctx.lineTo(l + pw, gy);
         ctx.stroke();
       }
 
-      // Vertical regime boundary guides (6, 11, 17.5 kn)
+      // Vertical regime boundary guides (6, 11, 17.5 kn) + subtle top labels
       ctx.save();
       ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.16)';
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
       [6, 11, 17.5].forEach((bKn) => {
         if (bKn < maxKn - 0.5) {
           const gx = xOf(bKn);
@@ -2240,11 +2378,29 @@
       });
       ctx.restore();
 
+      ctx.save();
+      ctx.fillStyle = 'rgba(168, 162, 158, 0.72)';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      const bands = [
+        { lo: 0, hi: Math.min(6, maxKn), label: 'Disp' },
+        { lo: 6, hi: Math.min(11, maxKn), label: 'Hump' },
+        { lo: 11, hi: Math.min(17.5, maxKn), label: 'Semi' },
+        { lo: 17.5, hi: maxKn, label: 'Plane' },
+      ];
+      bands.forEach((bd) => {
+        if (bd.hi - bd.lo > 2.2) {
+          ctx.fillText(bd.label, xOf(0.5 * (bd.lo + bd.hi)), t - 4);
+        }
+      });
+      ctx.restore();
+
       const pts = dragGraphCache.points;
       if (pts.length > 1) {
         // Soft area fill under Total Drag curve
         const fillGrad = ctx.createLinearGradient(0, t, 0, t + ph);
-        fillGrad.addColorStop(0, 'rgba(250, 204, 21, 0.18)');
+        fillGrad.addColorStop(0, 'rgba(250, 204, 21, 0.22)');
         fillGrad.addColorStop(1, 'rgba(250, 204, 21, 0.0)');
         ctx.beginPath();
         ctx.moveTo(xOf(pts[0].kn), t + ph);
@@ -2256,7 +2412,6 @@
         ctx.fillStyle = fillGrad;
         ctx.fill();
 
-        // Component curves (Wave, Induced, Skin)
         const strokeSeries = (prop, color, width, dash) => {
           ctx.save();
           if (dash) ctx.setLineDash(dash);
@@ -2273,36 +2428,318 @@
           ctx.restore();
         };
 
-        strokeSeries('skin', 'rgba(214, 211, 209, 0.65)', 1.0, [2, 2]);
-        strokeSeries('induced', 'rgba(251, 146, 60, 0.78)', 1.0, [3, 2]);
-        strokeSeries('wave', 'rgba(248, 113, 113, 0.85)', 1.1, null);
-        strokeSeries('total', '#fde047', 1.8, null);
+        strokeSeries('skin', 'rgba(214, 211, 209, 0.72)', 1.25, [2, 2]);
+        strokeSeries('induced', 'rgba(251, 146, 60, 0.85)', 1.35, [3, 2]);
+        strokeSeries('wave', 'rgba(248, 113, 113, 0.90)', 1.45, null);
+        strokeSeries('total', '#fde047', 2.2, null);
       }
 
-      // Live speed cursor hairline
-      const curX = xOf(Math.max(0, Math.min(maxKn, appState.speedKn)));
-      ctx.strokeStyle = 'rgba(253, 224, 71, 0.35)';
+      // Live speed cursor hairline + operating point dot
+      const clampedKn = Math.max(0, Math.min(maxKn, appState.speedKn));
+      const curX = xOf(clampedKn);
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.40)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(curX, t);
       ctx.lineTo(curX, t + ph);
       ctx.stroke();
 
-      // Axis labels
-      ctx.fillStyle = '#a8a29e';
-      ctx.font = '9px "JetBrains Mono", monospace';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(maxY.toFixed(1), l - 4, t + 2);
-      ctx.fillText('0', l - 4, t + ph);
+      if (appState.lastEval) {
+        const liveDragKn = appState.lastEval.totalDrag / 1000;
+        const curY = yOf(liveDragKn);
+        ctx.save();
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = 1.6;
+        ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(curX, curY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
 
+      // Clean non-numeric axis labels
+      ctx.fillStyle = '#a8a29e';
+      ctx.font = '9.5px "JetBrains Mono", monospace';
       ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
-      ctx.fillText('0', l, t + ph + 4);
       ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(maxKn / 2)}`, l + pw * 0.5, t + ph + 4);
+      ctx.fillText('Speed', l + pw * 0.5, t + ph + 4);
+
+      ctx.save();
+      ctx.translate(9, t + ph * 0.5);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Drag', 0, 0);
+      ctx.restore();
+    }
+
+    function renderDragGraph3D(ctx, w, h, nowMs) {
+      const key = `${HULL.type}|${Math.round(appState.lcgFrac * 200)}`;
+      if (dragPlot3D.key !== key && (nowMs - dragPlot3D.lastComputeMs > 90 || dragPlot3D.grid.length === 0)) {
+        dragPlot3D.key = key;
+        dragPlot3D.lastComputeMs = nowMs;
+        computeDragSurface3D();
+      }
+
+      const { nSpeed, nWeight, maxKn, maxDrag, speeds, weights, grid, yaw, pitch } = dragPlot3D;
+      if (grid.length === 0) return;
+
+      const cx = w * 0.51;
+      const cy = h * 0.55;
+      const scale = Math.min(w * 0.54, h * 0.72);
+      const cYaw = Math.cos(yaw);
+      const sYaw = Math.sin(yaw);
+      const cPitch = Math.cos(pitch);
+      const sPitch = Math.sin(pitch);
+
+      const project = (kn, wScale, dragVal) => {
+        const nx = kn / Math.max(1e-6, maxKn) - 0.5;
+        const ny = (wScale - WEIGHT_MIN) / (WEIGHT_MAX - WEIGHT_MIN) - 0.5;
+        const nz = (Math.min(maxDrag, Math.max(0, dragVal)) / Math.max(1e-6, maxDrag)) * 0.78 - 0.39;
+
+        const rx = nx * cYaw - ny * sYaw;
+        const ry = nx * sYaw + ny * cYaw;
+        const py = ry * cPitch - nz * sPitch;
+        const pz = ry * sPitch + nz * cPitch;
+        const persp = 3.2 / (3.2 + py * 0.45);
+        return {
+          x: cx + rx * scale * persp,
+          y: cy - pz * scale * persp,
+          depth: py,
+        };
+      };
+
+      // 1. Subtle 3D floor grid (Drag = 0 plane)
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const kn = (i / 4) * maxKn;
+        const a = project(kn, WEIGHT_MIN, 0);
+        const b = project(kn, WEIGHT_MAX, 0);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        const wv = WEIGHT_MIN + (i / 4) * (WEIGHT_MAX - WEIGHT_MIN);
+        const c = project(0, wv, 0);
+        const d = project(maxKn, wv, 0);
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(d.x, d.y);
+        ctx.stroke();
+      }
+
+      // Back vertical corner edges for depth framing
+      const corners = [
+        [0, WEIGHT_MIN],
+        [maxKn, WEIGHT_MIN],
+        [maxKn, WEIGHT_MAX],
+        [0, WEIGHT_MAX],
+      ];
+      let farthestCornerIdx = 0;
+      let maxCornerDepth = -Infinity;
+      corners.forEach(([ckn, cw], idx) => {
+        const d = project(ckn, cw, 0).depth;
+        if (d > maxCornerDepth) {
+          maxCornerDepth = d;
+          farthestCornerIdx = idx;
+        }
+      });
+
+      const [fKn, fW] = corners[farthestCornerIdx];
+      const adj1 = corners[(farthestCornerIdx + 1) % 4];
+      const adj2 = corners[(farthestCornerIdx + 3) % 4];
+
+      // Horizontal back-wall drag grid lines
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.11)';
+      for (let k = 1; k <= 2; k++) {
+        const dz = (k / 2) * maxDrag;
+        const pMid = project(fKn, fW, dz);
+        const p1 = project(adj1[0], adj1[1], dz);
+        const p2 = project(adj2[0], adj2[1], dz);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(pMid.x, pMid.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+      // Vertical back corner posts
+      [corners[farthestCornerIdx], adj1, adj2].forEach(([ckn, cw]) => {
+        const bot = project(ckn, cw, 0);
+        const top = project(ckn, cw, maxDrag);
+        ctx.beginPath();
+        ctx.moveTo(bot.x, bot.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.stroke();
+      });
+      ctx.restore();
+
+      // 2. Project all surface vertices & build painter-sorted quads
+      const projGrid = new Array(nWeight);
+      for (let wi = 0; wi < nWeight; wi++) {
+        const row = new Array(nSpeed);
+        for (let si = 0; si < nSpeed; si++) {
+          row[si] = project(speeds[si], weights[wi], grid[wi][si]);
+        }
+        projGrid[wi] = row;
+      }
+
+      const quads = [];
+      for (let wi = 0; wi < nWeight - 1; wi++) {
+        for (let si = 0; si < nSpeed - 1; si++) {
+          const p00 = projGrid[wi][si];
+          const p10 = projGrid[wi][si + 1];
+          const p11 = projGrid[wi + 1][si + 1];
+          const p01 = projGrid[wi + 1][si];
+          const avgDepth = 0.25 * (p00.depth + p10.depth + p11.depth + p01.depth);
+          const avgVal = 0.25 * (grid[wi][si] + grid[wi][si + 1] + grid[wi + 1][si + 1] + grid[wi + 1][si]);
+          quads.push({ p00, p10, p11, p01, avgDepth, avgVal });
+        }
+      }
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      // Draw surface mesh quads back-to-front
+      ctx.save();
+      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.22)';
+      for (let i = 0; i < quads.length; i++) {
+        const q = quads[i];
+        ctx.beginPath();
+        ctx.moveTo(q.p00.x, q.p00.y);
+        ctx.lineTo(q.p10.x, q.p10.y);
+        ctx.lineTo(q.p11.x, q.p11.y);
+        ctx.lineTo(q.p01.x, q.p01.y);
+        ctx.closePath();
+        ctx.fillStyle = surfaceColor3D(q.avgVal / Math.max(1e-6, maxDrag));
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 3. Highlighted Active-Weight Slice Curve on the 3D surface
+      const curW = Math.max(WEIGHT_MIN, Math.min(WEIGHT_MAX, appState.weightScale));
+      ctx.save();
+      ctx.beginPath();
+      for (let si = 0; si < nSpeed; si++) {
+        const kn = speeds[si];
+        const dVal = sampleSurfaceDrag(kn, curW);
+        const pt = project(kn, curW, dVal);
+        if (si === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.4;
+      ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+      ctx.shadowBlur = 7;
+      ctx.stroke();
+      ctx.restore();
+
+      // 4. Live Operating Point (vertical stem from floor to live simulated drag + glowing marker)
+      const curKn = Math.max(0, Math.min(maxKn, appState.speedKn));
+      const liveDrag = appState.lastEval ? appState.lastEval.totalDrag / 1000 : sampleSurfaceDrag(curKn, curW);
+      const ptBase = project(curKn, curW, 0);
+      const ptLive = project(curKn, curW, liveDrag);
+
+      ctx.save();
+      ctx.setLineDash([2, 2]);
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(ptBase.x, ptBase.y);
+      ctx.lineTo(ptLive.x, ptLive.y);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = 'rgba(250, 204, 21, 0.95)';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(ptLive.x, ptLive.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // 5. Crisp 3D Axis Lines & Labels
+      ctx.save();
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textBaseline = 'middle';
+
+      // Speed axis along front-most weight edge
+      const pS0 = project(0, WEIGHT_MIN, 0);
+      const pS1 = project(maxKn, WEIGHT_MIN, 0);
+      const pW1 = project(0, WEIGHT_MAX, 0);
+
+      // Choose the left-most vertical edge for Drag (kN) axis label
+      const leftCorner = [adj1, adj2].reduce((best, c) =>
+        project(c[0], c[1], 0).x < project(best[0], best[1], 0).x ? c : best
+      );
+      const pZ0 = project(leftCorner[0], leftCorner[1], 0);
+      const pZ1 = project(leftCorner[0], leftCorner[1], maxDrag);
+
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(pS0.x, pS0.y);
+      ctx.lineTo(pS1.x, pS1.y);
+      ctx.moveTo(pS0.x, pS0.y);
+      ctx.lineTo(pW1.x, pW1.y);
+      ctx.moveTo(pZ0.x, pZ0.y);
+      ctx.lineTo(pZ1.x, pZ1.y);
+      ctx.stroke();
+
+      // Speed axis label
+      const sMid = project(maxKn * 0.5, WEIGHT_MIN, 0);
+      ctx.fillStyle = '#fde68a';
+      ctx.textAlign = 'center';
+      ctx.fillText('Speed', sMid.x + 8, sMid.y + 13);
+
+      // Weight axis label
+      const wMid = project(0, WEIGHT_MID, 0);
+      ctx.fillStyle = '#fdba74';
+      ctx.textAlign = 'center';
+      ctx.fillText('Weight', wMid.x - 14, wMid.y + 13);
+
+      // Drag Z-axis label
+      ctx.fillStyle = '#a8a29e';
       ctx.textAlign = 'right';
-      ctx.fillText(`${Math.round(maxKn)} kn`, l + pw, t + ph + 4);
+      ctx.fillText('Drag', pZ1.x - 5, (pZ0.y + pZ1.y) * 0.5);
+      ctx.restore();
+    }
+
+    function renderDragGraph(nowMs) {
+      const canvas = el.dragGraphCanvas;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const targetW = Math.round(rect.width * dpr);
+      const targetH = Math.round(rect.height * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = dragGraphCtx;
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      if (appState.plotMode === '3d') {
+        renderDragGraph3D(ctx, w, h, nowMs);
+      } else {
+        renderDragGraph2D(ctx, w, h, nowMs);
+      }
 
       ctx.restore();
     }
@@ -2402,7 +2839,7 @@
       appState.weightSweep = el.toggleWeightSweep.checked;
       if (appState.weightSweep) {
         // Initialize phase seamlessly from current Weight multiplier
-        const clamped = Math.max(-1, Math.min(1, (appState.weightScale - 1.00) / 0.50));
+        const clamped = Math.max(-1, Math.min(1, (appState.weightScale - WEIGHT_MID) / WEIGHT_AMP));
         appState.weightSweepPhase = Math.asin(clamped);
       }
     });
@@ -2410,6 +2847,93 @@
     el.toggleVectors.addEventListener('change', () => {
       appState.showVectors = el.toggleVectors.checked;
       el.forceLegend.classList.toggle('hidden', !appState.showVectors);
+    });
+
+    function setPlotMode(mode) {
+      if (mode !== '2d' && mode !== '3d') return;
+      appState.plotMode = mode;
+      const is3D = mode === '3d';
+      const activeCls = 'px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-400 text-black transition cursor-pointer';
+      const inactiveCls = 'px-1.5 py-0.5 rounded text-[9px] font-medium text-stone-400 hover:text-amber-200 transition cursor-pointer';
+      el.btnPlot2D.className = is3D ? inactiveCls : activeCls;
+      el.btnPlot3D.className = is3D ? activeCls : inactiveCls;
+      el.dragPlotTitle.textContent = is3D ? 'Drag vs Speed × Weight' : 'Drag vs Speed';
+      el.dragLegend2D.classList.toggle('hidden', is3D);
+      el.dragLegend3D.classList.toggle('hidden', !is3D);
+      el.dragGraphCanvas.style.cursor = is3D ? 'grab' : 'default';
+    }
+
+    el.btnPlot2D.addEventListener('click', () => setPlotMode('2d'));
+    el.btnPlot3D.addEventListener('click', () => setPlotMode('3d'));
+
+    el.dragGraphCanvas.addEventListener('pointerdown', (e) => {
+      if (appState.plotMode !== '3d') return;
+      dragPlot3D.dragging = true;
+      dragPlot3D.lastX = e.clientX;
+      dragPlot3D.lastY = e.clientY;
+      el.dragGraphCanvas.style.cursor = 'grabbing';
+      el.dragGraphCanvas.setPointerCapture(e.pointerId);
+    });
+    el.dragGraphCanvas.addEventListener('pointermove', (e) => {
+      if (!dragPlot3D.dragging || appState.plotMode !== '3d') return;
+      const dx = e.clientX - dragPlot3D.lastX;
+      const dy = e.clientY - dragPlot3D.lastY;
+      dragPlot3D.lastX = e.clientX;
+      dragPlot3D.lastY = e.clientY;
+      dragPlot3D.yaw += dx * 0.01;
+      dragPlot3D.pitch = Math.max(0.12, Math.min(1.28, dragPlot3D.pitch + dy * 0.008));
+    });
+    const endOrbitDrag = (e) => {
+      if (!dragPlot3D.dragging) return;
+      dragPlot3D.dragging = false;
+      el.dragGraphCanvas.style.cursor = appState.plotMode === '3d' ? 'grab' : 'default';
+      if (e && el.dragGraphCanvas.hasPointerCapture(e.pointerId)) {
+        el.dragGraphCanvas.releasePointerCapture(e.pointerId);
+      }
+    };
+    el.dragGraphCanvas.addEventListener('pointerup', endOrbitDrag);
+    el.dragGraphCanvas.addEventListener('pointercancel', endOrbitDrag);
+    el.dragGraphCanvas.addEventListener('dblclick', () => {
+      if (appState.plotMode !== '3d') return;
+      dragPlot3D.yaw = 0.58;
+      dragPlot3D.pitch = 0.44;
+    });
+
+    let resizingPlot = false;
+    let resizeStart = { x: 0, y: 0, w: 0, h: 0 };
+    el.dragPlotResizeHandle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = el.dragPlotCard.getBoundingClientRect();
+      resizingPlot = true;
+      resizeStart = { x: e.clientX, y: e.clientY, w: rect.width, h: rect.height };
+      el.dragPlotResizeHandle.setPointerCapture(e.pointerId);
+    });
+    el.dragPlotResizeHandle.addEventListener('pointermove', (e) => {
+      if (!resizingPlot) return;
+      const parentRect = el.dragPlotCard.parentElement.getBoundingClientRect();
+      const minW = 260;
+      const maxW = Math.max(360, parentRect.width - 32);
+      const minH = 175;
+      const maxH = Math.max(240, parentRect.height - 32);
+      const newW = Math.max(minW, Math.min(maxW, resizeStart.w - (e.clientX - resizeStart.x)));
+      const newH = Math.max(minH, Math.min(maxH, resizeStart.h + (e.clientY - resizeStart.y)));
+      el.dragPlotCard.style.width = `${Math.round(newW)}px`;
+      el.dragPlotCard.style.height = `${Math.round(newH)}px`;
+    });
+    const endPlotResize = (e) => {
+      if (!resizingPlot) return;
+      resizingPlot = false;
+      if (e && el.dragPlotResizeHandle.hasPointerCapture(e.pointerId)) {
+        el.dragPlotResizeHandle.releasePointerCapture(e.pointerId);
+      }
+    };
+    el.dragPlotResizeHandle.addEventListener('pointerup', endPlotResize);
+    el.dragPlotResizeHandle.addEventListener('pointercancel', endPlotResize);
+    el.dragPlotResizeHandle.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      el.dragPlotCard.style.width = '';
+      el.dragPlotCard.style.height = '';
     });
 
     function setHullType(type) {
